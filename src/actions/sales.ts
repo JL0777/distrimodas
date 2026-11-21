@@ -195,6 +195,7 @@ export interface VentaFeedItem {
   notasTransferencia: string | null;
   articulos: string;
   incluyeArticuloSocio: boolean;
+  tipoMovimiento: "venta" | "separado_abono" | "separado_retiro";
 }
 
 type VentaConPagos = {
@@ -204,6 +205,29 @@ type VentaConPagos = {
   pago_tarjeta: number | null;
   pago_transferencia: number | null;
 };
+
+type VentaMovimiento = {
+  tipo_movimiento: VentaFeedItem["tipoMovimiento"];
+  nombre_cliente: string | null;
+};
+
+function mostrarNotaMovimiento(
+  notasTransferencia: string | null,
+  venta: VentaMovimiento
+) {
+  if (venta.tipo_movimiento === "venta") return notasTransferencia;
+  const etiqueta = venta.tipo_movimiento === "separado_abono"
+    ? `SEPARADO · ${venta.nombre_cliente ?? "Cliente"}`
+    : `EXCEDENTE SEPARADO · ${venta.nombre_cliente ?? "Cliente"}`;
+  return notasTransferencia ? `${etiqueta} · ${notasTransferencia}` : etiqueta;
+}
+
+function mostrarArticulosMovimiento(articulos: string | null, venta: VentaMovimiento) {
+  if (articulos) return articulos;
+  if (venta.tipo_movimiento === "separado_abono") return "Abono de separado";
+  if (venta.tipo_movimiento === "separado_retiro") return "Retiro de separado";
+  return "-";
+}
 
 function mapearPagosVenta(venta: VentaConPagos) {
   const amounts: Record<MetodoPago, number> = {
@@ -233,7 +257,8 @@ async function loadTodaySalesList(
   const pool = getPool();
   const [rows] = await pool.query(
     `SELECT v.id, v.fecha, v.total, v.metodo_pago, v.pago_efectivo, v.pago_tarjeta,
-            v.pago_transferencia, v.notas_transferencia, e.nombre AS empleado, s.nombre AS sede,
+            v.pago_transferencia, v.notas_transferencia, v.tipo_movimiento,
+            sp.nombre_cliente, e.nombre AS empleado, s.nombre AS sede,
             COALESCE(SUM(CASE WHEN dv.es_venta_neta = FALSE THEN dv.valor_codigo * dv.cantidad ELSE 0 END), 0) AS total_codigo,
             COALESCE(SUM(CASE WHEN dv.es_venta_neta = TRUE THEN dv.precio_unitario * dv.cantidad ELSE 0 END), 0) AS total_neta,
             MAX(CASE WHEN ${PRODUCTO_SOCIO_SQL} THEN 1 ELSE 0 END) AS incluye_producto_socio,
@@ -245,12 +270,14 @@ async function loadTodaySalesList(
      FROM ventas v
      INNER JOIN empleados e ON e.id = v.empleado_id
      INNER JOIN sedes s ON s.id = v.sede_id
+     LEFT JOIN separados sp ON sp.id = v.separado_id
      LEFT JOIN detalle_ventas dv ON dv.venta_id = v.id
      LEFT JOIN productos p ON p.id = dv.producto_id
      WHERE DATE(v.fecha) = CURDATE()
        AND (? IS NULL OR v.sede_id = ?)
      GROUP BY v.id, v.fecha, v.total, v.metodo_pago, v.pago_efectivo, v.pago_tarjeta,
-              v.pago_transferencia, v.notas_transferencia, e.nombre, s.nombre
+              v.pago_transferencia, v.notas_transferencia, v.tipo_movimiento, sp.nombre_cliente,
+              e.nombre, s.nombre
      ORDER BY v.fecha DESC, v.id DESC
      LIMIT 50`,
     [sedeId, sedeId]
@@ -265,6 +292,8 @@ async function loadTodaySalesList(
       pago_tarjeta: number | null;
       pago_transferencia: number | null;
       notas_transferencia: string | null;
+      tipo_movimiento: VentaFeedItem["tipoMovimiento"];
+      nombre_cliente: string | null;
       empleado: string;
       sede: string;
       total_codigo: number;
@@ -281,9 +310,10 @@ async function loadTodaySalesList(
     ...mapearPagosVenta(row),
     totalCodigo: Number(row.total_codigo),
     totalNeta: Number(row.total_neta),
-    notasTransferencia: row.notas_transferencia,
-    articulos: row.articulos ?? "-",
+    notasTransferencia: mostrarNotaMovimiento(row.notas_transferencia, row),
+    articulos: mostrarArticulosMovimiento(row.articulos, row),
     incluyeArticuloSocio: Boolean(row.incluye_producto_socio),
+    tipoMovimiento: row.tipo_movimiento,
   }));
 }
 
@@ -340,6 +370,10 @@ export async function getTodaySalesPage(input: {
       e.nombre LIKE ?
       OR s.nombre LIKE ?
       OR EXISTS (
+        SELECT 1 FROM separados sp_busqueda
+        WHERE sp_busqueda.id = v.separado_id AND sp_busqueda.nombre_cliente LIKE ?
+      )
+      OR EXISTS (
         SELECT 1
         FROM detalle_ventas dv_busqueda
         LEFT JOIN productos p_busqueda ON p_busqueda.id = dv_busqueda.producto_id
@@ -347,7 +381,7 @@ export async function getTodaySalesPage(input: {
           AND COALESCE(dv_busqueda.nombre_producto, p_busqueda.nombre) LIKE ?
       )
     )`);
-    params.push(termino, termino, termino);
+    params.push(termino, termino, termino, termino);
   }
   const whereClause = `WHERE ${condiciones.join(" AND ")}`;
   const pool = getPool();
@@ -365,7 +399,8 @@ export async function getTodaySalesPage(input: {
 
   const [rows] = await pool.query(
     `SELECT v.id, v.fecha, v.total, v.metodo_pago, v.pago_efectivo, v.pago_tarjeta,
-            v.pago_transferencia, v.notas_transferencia,
+            v.pago_transferencia, v.notas_transferencia, v.tipo_movimiento,
+            sp.nombre_cliente,
             e.nombre AS empleado, s.nombre AS sede,
             COALESCE(SUM(CASE WHEN dv.es_venta_neta = FALSE THEN dv.valor_codigo * dv.cantidad ELSE 0 END), 0) AS total_codigo,
             COALESCE(SUM(CASE WHEN dv.es_venta_neta = TRUE THEN dv.precio_unitario * dv.cantidad ELSE 0 END), 0) AS total_neta,
@@ -378,11 +413,13 @@ export async function getTodaySalesPage(input: {
      FROM ventas v
      INNER JOIN empleados e ON e.id = v.empleado_id
      INNER JOIN sedes s ON s.id = v.sede_id
+     LEFT JOIN separados sp ON sp.id = v.separado_id
      LEFT JOIN detalle_ventas dv ON dv.venta_id = v.id
      LEFT JOIN productos p ON p.id = dv.producto_id
      ${whereClause}
      GROUP BY v.id, v.fecha, v.total, v.metodo_pago, v.pago_efectivo, v.pago_tarjeta,
-              v.pago_transferencia, v.notas_transferencia, e.nombre, s.nombre
+              v.pago_transferencia, v.notas_transferencia, v.tipo_movimiento, sp.nombre_cliente,
+              e.nombre, s.nombre
      ORDER BY v.fecha DESC, v.id DESC
      LIMIT ? OFFSET ?`,
     [...params, TODAY_SALES_PAGE_SIZE, offset]
@@ -396,6 +433,8 @@ export async function getTodaySalesPage(input: {
     pago_tarjeta: number | null;
     pago_transferencia: number | null;
     notas_transferencia: string | null;
+    tipo_movimiento: VentaFeedItem["tipoMovimiento"];
+    nombre_cliente: string | null;
     empleado: string;
     sede: string;
     total_codigo: number;
@@ -411,9 +450,10 @@ export async function getTodaySalesPage(input: {
     ...mapearPagosVenta(row),
     totalCodigo: Number(row.total_codigo),
     totalNeta: Number(row.total_neta),
-    notasTransferencia: row.notas_transferencia,
-    articulos: row.articulos ?? "-",
+    notasTransferencia: mostrarNotaMovimiento(row.notas_transferencia, row),
+    articulos: mostrarArticulosMovimiento(row.articulos, row),
     incluyeArticuloSocio: Boolean(row.incluye_producto_socio),
+    tipoMovimiento: row.tipo_movimiento,
   }));
 
   return {
@@ -526,12 +566,15 @@ export async function deleteSale(ventaId: number): Promise<EliminarVentaResult> 
     await conn.beginTransaction();
 
     const [ventaRows] = await conn.query(
-      `SELECT fecha FROM ventas WHERE id = ? LIMIT 1 FOR UPDATE`,
+      `SELECT fecha, tipo_movimiento FROM ventas WHERE id = ? LIMIT 1 FOR UPDATE`,
       [ventaId]
     );
-    const venta = (ventaRows as { fecha: string }[])[0];
+    const venta = (ventaRows as { fecha: string; tipo_movimiento: string }[])[0];
     if (!venta) {
       throw new Error("La venta no existe");
+    }
+    if (venta.tipo_movimiento !== "venta") {
+      throw new Error("Los movimientos de separados no se pueden eliminar desde ventas. Gestiona el registro desde Separados.");
     }
 
     const [liquidacionRows] = await conn.query(
@@ -604,6 +647,10 @@ export async function listAllSales(filtros: FiltrosVentas = {}): Promise<ListaVe
         WHERE s_busqueda.id = v.sede_id AND s_busqueda.nombre LIKE ?
       )
       OR EXISTS (
+        SELECT 1 FROM separados sp_busqueda
+        WHERE sp_busqueda.id = v.separado_id AND sp_busqueda.nombre_cliente LIKE ?
+      )
+      OR EXISTS (
         SELECT 1
         FROM detalle_ventas dv_busqueda
         LEFT JOIN productos p_busqueda ON p_busqueda.id = dv_busqueda.producto_id
@@ -611,13 +658,14 @@ export async function listAllSales(filtros: FiltrosVentas = {}): Promise<ListaVe
           AND COALESCE(dv_busqueda.nombre_producto, p_busqueda.nombre) LIKE ?
       )
     )`);
-    params.push(termino, termino, termino);
+    params.push(termino, termino, termino, termino);
   }
   const whereClause = condiciones.length > 0 ? `WHERE ${condiciones.join(" AND ")}` : "";
 
   const [rows] = await pool.query(
     `SELECT v.id, v.fecha, v.total, v.metodo_pago, v.pago_efectivo, v.pago_tarjeta,
-            v.pago_transferencia, v.notas_transferencia, e.nombre AS empleado, s.nombre AS sede,
+            v.pago_transferencia, v.notas_transferencia, v.tipo_movimiento,
+            sp.nombre_cliente, e.nombre AS empleado, s.nombre AS sede,
             COALESCE(SUM(CASE WHEN dv.es_venta_neta = FALSE THEN dv.valor_codigo * dv.cantidad ELSE 0 END), 0) AS total_codigo,
             COALESCE(SUM(CASE WHEN dv.es_venta_neta = TRUE THEN dv.precio_unitario * dv.cantidad ELSE 0 END), 0) AS total_neta,
             MAX(CASE WHEN ${PRODUCTO_SOCIO_SQL} THEN 1 ELSE 0 END) AS incluye_producto_socio,
@@ -629,11 +677,13 @@ export async function listAllSales(filtros: FiltrosVentas = {}): Promise<ListaVe
      FROM ventas v
      INNER JOIN empleados e ON e.id = v.empleado_id
      INNER JOIN sedes s ON s.id = v.sede_id
+     LEFT JOIN separados sp ON sp.id = v.separado_id
      LEFT JOIN detalle_ventas dv ON dv.venta_id = v.id
      LEFT JOIN productos p ON p.id = dv.producto_id
      ${whereClause}
      GROUP BY v.id, v.fecha, v.total, v.metodo_pago, v.pago_efectivo, v.pago_tarjeta,
-              v.pago_transferencia, v.notas_transferencia, e.nombre, s.nombre
+              v.pago_transferencia, v.notas_transferencia, v.tipo_movimiento, sp.nombre_cliente,
+              e.nombre, s.nombre
      ORDER BY v.fecha DESC, v.id DESC
      LIMIT 200`,
     params
@@ -666,6 +716,8 @@ export async function listAllSales(filtros: FiltrosVentas = {}): Promise<ListaVe
       pago_tarjeta: number | null;
       pago_transferencia: number | null;
       notas_transferencia: string | null;
+      tipo_movimiento: VentaFeedItem["tipoMovimiento"];
+      nombre_cliente: string | null;
       empleado: string;
       sede: string;
       total_codigo: number;
@@ -682,9 +734,10 @@ export async function listAllSales(filtros: FiltrosVentas = {}): Promise<ListaVe
     ...mapearPagosVenta(row),
     totalCodigo: Number(row.total_codigo),
     totalNeta: Number(row.total_neta),
-    notasTransferencia: row.notas_transferencia,
-    articulos: row.articulos ?? "-",
+    notasTransferencia: mostrarNotaMovimiento(row.notas_transferencia, row),
+    articulos: mostrarArticulosMovimiento(row.articulos, row),
     incluyeArticuloSocio: Boolean(row.incluye_producto_socio),
+    tipoMovimiento: row.tipo_movimiento,
   }));
 
   return { ventas, totalesPorMetodo };
@@ -875,7 +928,8 @@ export async function getAdminSalesDayDetails(fecha: string): Promise<AdminSales
         `SELECT v.id, DATE_FORMAT(v.fecha, '%H:%i') AS hora,
                 DATE_FORMAT(v.fecha, '%Y-%m-%d') AS fecha, v.total, v.metodo_pago,
                 v.pago_efectivo, v.pago_tarjeta, v.pago_transferencia,
-                v.notas_transferencia, e.nombre AS empleado, s.nombre AS sede,
+                  v.notas_transferencia, v.tipo_movimiento, sp.nombre_cliente,
+                  e.nombre AS empleado, s.nombre AS sede,
                 COALESCE(SUM(CASE WHEN dv.es_venta_neta = FALSE THEN dv.valor_codigo * dv.cantidad ELSE 0 END), 0) AS total_codigo,
                 COALESCE(SUM(CASE WHEN dv.es_venta_neta = TRUE THEN dv.precio_unitario * dv.cantidad ELSE 0 END), 0) AS total_neta,
                 MAX(CASE WHEN ${PRODUCTO_SOCIO_SQL} THEN 1 ELSE 0 END) AS incluye_producto_socio,
@@ -887,11 +941,13 @@ export async function getAdminSalesDayDetails(fecha: string): Promise<AdminSales
          FROM ventas v
          INNER JOIN empleados e ON e.id = v.empleado_id
          INNER JOIN sedes s ON s.id = v.sede_id
+         LEFT JOIN separados sp ON sp.id = v.separado_id
          LEFT JOIN detalle_ventas dv ON dv.venta_id = v.id
          LEFT JOIN productos p ON p.id = dv.producto_id
          WHERE DATE(v.fecha) = ?
          GROUP BY v.id, v.fecha, v.total, v.metodo_pago, v.pago_efectivo, v.pago_tarjeta,
-                  v.pago_transferencia, v.notas_transferencia, e.nombre, s.nombre
+                  v.pago_transferencia, v.notas_transferencia, v.tipo_movimiento,
+                  sp.nombre_cliente, e.nombre, s.nombre
          ORDER BY v.fecha DESC, v.id DESC`,
         [parsedDate.data]
       ),
@@ -961,7 +1017,7 @@ export async function getAdminSalesDayDetails(fecha: string): Promise<AdminSales
         `SELECT e.nombre AS empleado, COUNT(v.id) AS ventas, COALESCE(SUM(v.total), 0) AS total
          FROM empleados e
          INNER JOIN ventas v ON v.empleado_id = e.id
-         WHERE DATE(v.fecha) = ?
+         WHERE DATE(v.fecha) = ? AND v.tipo_movimiento <> 'separado_abono'
          GROUP BY e.id, e.nombre
          ORDER BY total DESC, e.nombre
          LIMIT 10`,
@@ -1037,6 +1093,8 @@ export async function getAdminSalesDayDetails(fecha: string): Promise<AdminSales
     pago_tarjeta: number | null;
     pago_transferencia: number | null;
     notas_transferencia: string | null;
+    tipo_movimiento: VentaFeedItem["tipoMovimiento"];
+    nombre_cliente: string | null;
     empleado: string;
     sede: string;
     total_codigo: number;
@@ -1053,9 +1111,10 @@ export async function getAdminSalesDayDetails(fecha: string): Promise<AdminSales
     ...mapearPagosVenta(row),
     totalCodigo: Number(row.total_codigo),
     totalNeta: Number(row.total_neta),
-    notasTransferencia: row.notas_transferencia,
-    articulos: row.articulos ?? "-",
+    notasTransferencia: mostrarNotaMovimiento(row.notas_transferencia, row),
+    articulos: mostrarArticulosMovimiento(row.articulos, row),
     incluyeArticuloSocio: Boolean(row.incluye_producto_socio),
+    tipoMovimiento: row.tipo_movimiento,
   }));
   const methodsBySite = methodRows[0] as {
     sede: string;
@@ -1227,7 +1286,9 @@ export async function getDashboardResumen(sedeId: number | null = null): Promise
             COUNT(CASE WHEN DATE(v.fecha) = CURDATE() THEN v.id END) AS cantidad
      FROM empleados e
      INNER JOIN sedes s ON s.id = e.sede_id
-     LEFT JOIN ventas v ON v.empleado_id = e.id AND DATE(v.fecha) = CURDATE()
+     LEFT JOIN ventas v ON v.empleado_id = e.id
+       AND DATE(v.fecha) = CURDATE()
+       AND v.tipo_movimiento <> 'separado_abono'
      WHERE e.activo = TRUE AND (? IS NULL OR e.sede_id = ?)
      GROUP BY e.id, e.nombre, s.nombre
      ORDER BY total DESC, e.nombre ASC`,

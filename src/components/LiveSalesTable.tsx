@@ -136,12 +136,16 @@ export function LiveSalesTable({ sedeId, sedes, onSedeChange }: LiveSalesTablePr
                   <TableRow
                     key={venta.id}
                     className={
-                      resaltarArticulosSocio && venta.incluyeArticuloSocio
-                        ? "bg-sky-100/80 hover:bg-sky-100"
-                        : resaltarNoEfectivo &&
-                            venta.pagosPorMetodo.some((pago) => pago.metodoPago !== "efectivo")
-                          ? "bg-emerald-100/75 hover:bg-emerald-100"
-                          : ""
+                      venta.tipoMovimiento === "separado_abono"
+                        ? "bg-amber-50 hover:bg-amber-100/70"
+                        : venta.tipoMovimiento === "separado_retiro"
+                          ? "bg-rose-50 hover:bg-rose-100/70"
+                          : resaltarArticulosSocio && venta.incluyeArticuloSocio
+                            ? "bg-sky-100/80 hover:bg-sky-100"
+                            : resaltarNoEfectivo &&
+                                venta.pagosPorMetodo.some((pago) => pago.metodoPago !== "efectivo")
+                              ? "bg-emerald-100/75 hover:bg-emerald-100"
+                              : ""
                     }
                   >
                     <TableCell>{formatFechaHora(venta.fecha)}</TableCell>

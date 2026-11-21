@@ -189,12 +189,16 @@ export function SalesFeed({ refreshSignal, sedes }: SalesFeedProps) {
                     <TableRow
                       key={venta.id}
                       className={
-                        resaltarArticulosSocio && venta.incluyeArticuloSocio
-                          ? "bg-sky-100/80 hover:bg-sky-100"
-                          : resaltarNoEfectivo &&
-                              venta.pagosPorMetodo.some((pago) => pago.metodoPago !== "efectivo")
-                            ? "bg-emerald-100/75 hover:bg-emerald-100"
-                            : ""
+                        venta.tipoMovimiento === "separado_abono"
+                          ? "bg-amber-50 hover:bg-amber-100/70"
+                          : venta.tipoMovimiento === "separado_retiro"
+                            ? "bg-rose-50 hover:bg-rose-100/70"
+                            : resaltarArticulosSocio && venta.incluyeArticuloSocio
+                              ? "bg-sky-100/80 hover:bg-sky-100"
+                              : resaltarNoEfectivo &&
+                                  venta.pagosPorMetodo.some((pago) => pago.metodoPago !== "efectivo")
+                                ? "bg-emerald-100/75 hover:bg-emerald-100"
+                                : ""
                       }
                     >
                       <TableCell className="whitespace-nowrap">{formatHora(venta.fecha)}</TableCell>
@@ -244,8 +248,9 @@ export function SalesFeed({ refreshSignal, sedes }: SalesFeedProps) {
                           >
                             <Eye className="size-4" />
                           </Button>
-                          {confirmarId === venta.id ? (
-                            <>
+                          {venta.tipoMovimiento === "venta" && (
+                            confirmarId === venta.id ? (
+                              <>
                               <Button
                                 type="button"
                                 size="icon"
@@ -271,18 +276,19 @@ export function SalesFeed({ refreshSignal, sedes }: SalesFeedProps) {
                               >
                                 <X className="size-4" />
                               </Button>
-                            </>
-                          ) : (
-                            <Button
-                              type="button"
-                              size="icon"
-                              variant="ghost"
-                              aria-label={`Eliminar venta ${venta.id}`}
-                              title="Eliminar venta"
-                              onClick={() => setConfirmarId(venta.id)}
-                            >
-                              <Trash2 className="size-4" />
-                            </Button>
+                              </>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                aria-label={`Eliminar venta ${venta.id}`}
+                                title="Eliminar venta"
+                                onClick={() => setConfirmarId(venta.id)}
+                              >
+                                <Trash2 className="size-4" />
+                              </Button>
+                            )
                           )}
                         </div>
                       </TableCell>

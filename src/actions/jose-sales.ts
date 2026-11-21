@@ -109,7 +109,8 @@ export async function getJoseWeeklyReport(weekStart?: string): Promise<JoseWeekl
      INNER JOIN detalle_ventas dv ON dv.venta_id = v.id
      INNER JOIN empleados e ON e.id = v.empleado_id
      INNER JOIN sedes s ON s.id = v.sede_id
-     WHERE v.fecha >= ?
+     WHERE v.tipo_movimiento IN ('venta', 'separado_retiro')
+       AND v.fecha >= ?
        AND v.fecha < DATE_ADD(?, INTERVAL 7 DAY)
        AND ${productFilter}
      ORDER BY v.fecha DESC, v.id DESC, dv.id DESC`,
@@ -140,7 +141,8 @@ export async function getJoseWeeklyReport(weekStart?: string): Promise<JoseWeekl
             COUNT(DISTINCT v.id) AS cantidad_ventas
      FROM ventas v
      INNER JOIN detalle_ventas dv ON dv.venta_id = v.id
-     WHERE ${productFilter}
+     WHERE v.tipo_movimiento IN ('venta', 'separado_retiro')
+       AND ${productFilter}
      GROUP BY week_start
      ORDER BY week_start DESC`
   );

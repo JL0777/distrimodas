@@ -259,6 +259,7 @@ export function SalesDayDetailDialog({ fecha, onOpenChange }: SalesDayDetailDial
                           <TableHead>Sede</TableHead>
                           <TableHead>Artículos</TableHead>
                           <TableHead>Método</TableHead>
+                          <TableHead>Nota</TableHead>
                           <TableHead className="text-right">Código</TableHead>
                           <TableHead className="text-right">Total</TableHead>
                         </TableRow>
@@ -266,7 +267,7 @@ export function SalesDayDetailDialog({ fecha, onOpenChange }: SalesDayDetailDial
                       <TableBody>
                         {filteredSales.length === 0 ? (
                           <TableRow>
-                            <TableCell colSpan={7} className="py-10 text-center text-sm text-slate-500">
+                            <TableCell colSpan={8} className="py-10 text-center text-sm text-slate-500">
                               No hay ventas para estos filtros.
                             </TableCell>
                           </TableRow>
@@ -274,12 +275,16 @@ export function SalesDayDetailDialog({ fecha, onOpenChange }: SalesDayDetailDial
                           <TableRow
                             key={sale.id}
                             className={
-                              resaltarArticulosSocio && sale.incluyeArticuloSocio
-                                ? "bg-sky-100/80 hover:bg-sky-100"
-                                : resaltarNoEfectivo &&
-                                    sale.pagosPorMetodo.some((pago) => pago.metodoPago !== "efectivo")
-                                  ? "bg-emerald-100/75 hover:bg-emerald-100"
-                                  : ""
+                              sale.tipoMovimiento === "separado_abono"
+                                ? "bg-amber-50 hover:bg-amber-100/70"
+                                : sale.tipoMovimiento === "separado_retiro"
+                                  ? "bg-rose-50 hover:bg-rose-100/70"
+                                  : resaltarArticulosSocio && sale.incluyeArticuloSocio
+                                    ? "bg-sky-100/80 hover:bg-sky-100"
+                                    : resaltarNoEfectivo &&
+                                        sale.pagosPorMetodo.some((pago) => pago.metodoPago !== "efectivo")
+                                      ? "bg-emerald-100/75 hover:bg-emerald-100"
+                                      : ""
                             }
                           >
                             <TableCell className="whitespace-nowrap">{sale.hora}</TableCell>
@@ -292,6 +297,9 @@ export function SalesDayDetailDialog({ fecha, onOpenChange }: SalesDayDetailDial
                                     .map(({ metodoPago, total }) => `${metodoPago} ${formatCOP(total)}`)
                                     .join(" · ")
                                 : sale.pagosPorMetodo[0]?.metodoPago ?? sale.metodoPago}
+                            </TableCell>
+                            <TableCell className="max-w-48 truncate" title={sale.notasTransferencia ?? undefined}>
+                              {sale.notasTransferencia ?? "-"}
                             </TableCell>
                             <TableCell className="text-right whitespace-nowrap">
                               {sale.totalCodigo > 0 ? formatCOP(sale.totalCodigo) : "-"}

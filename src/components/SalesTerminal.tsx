@@ -44,6 +44,7 @@ import {
 } from "@/components/ui/command";
 import { searchProducts } from "@/actions/products";
 import { registerSale } from "@/actions/sales";
+import { formatCOPInput, parseCodigoManualInput } from "@/lib/currency-input";
 import type { CartItem, Empleado, MetodoPago, Producto } from "@/lib/types";
 
 const CODIGOS_RAPIDOS = [2, 3, 5, 8, 10];
@@ -216,7 +217,7 @@ export function SalesTerminal({ empleados, onSaleRegistered }: SalesTerminalProp
     const precio = Number(nuevoPrecio);
     if (!precio || precio <= 0) return;
     const tieneCodigo = nuevoTieneCodigo === "si";
-    const valorCodigo = tieneCodigo ? Number(nuevoCodigoValor) * 1000 : 0;
+    const valorCodigo = tieneCodigo ? Number(nuevoCodigoValor) : 0;
 
     agregarAlCarrito({
       clientId: crypto.randomUUID(),
@@ -259,7 +260,7 @@ export function SalesTerminal({ empleados, onSaleRegistered }: SalesTerminalProp
       ...prev,
       [item.clientId]: {
         precio: String(item.precioUnitario),
-        codigo: String(item.valorCodigo / 1000),
+        codigo: formatCOPInput(item.valorCodigo),
       },
     }));
   }
@@ -325,7 +326,8 @@ export function SalesTerminal({ empleados, onSaleRegistered }: SalesTerminalProp
   }
 
   function actualizarCodigo(clientId: string, valor: string, cursor: number) {
-    const formattedValue = formatThousandsInput(valor);
+    const valorCodigo = valor.trim() ? parseCodigoManualInput(valor) : 0;
+    const formattedValue = valor.trim() ? formatThousandsInput(String(valorCodigo)) : "";
     const digitsBeforeCursor = (valor.slice(0, cursor).match(/\d/g) ?? []).length;
     setValoresCarrito((prev) => ({
       ...prev,
@@ -338,9 +340,6 @@ export function SalesTerminal({ empleados, onSaleRegistered }: SalesTerminalProp
         input.setSelectionRange(nextCursor, nextCursor);
       }
     });
-    const codigoEnMiles = parseThousandsInput(formattedValue);
-    const valorCodigo =
-      formattedValue.trim() === "" ? 0 : codigoEnMiles >= 0 ? codigoEnMiles * 1000 : 0;
     setCarrito((prev) =>
       prev.map((item) =>
         item.clientId === clientId
@@ -655,26 +654,30 @@ export function SalesTerminal({ empleados, onSaleRegistered }: SalesTerminalProp
 
               {nuevoTieneCodigo === "si" && (
                 <div className="space-y-1.5">
-                  <Label>Valor del codigo (miles de COP)</Label>
+                  <Label>Valor del código </Label>
                   <div className="flex flex-wrap gap-2">
                     {CODIGOS_RAPIDOS.map((codigo) => (
                       <Button
                         key={codigo}
                         type="button"
                         size="sm"
-                        variant={nuevoCodigoValor === codigo ? "default" : "outline"}
-                        onClick={() => setNuevoCodigoValor(codigo)}
+                        variant={nuevoCodigoValor === codigo * 1000 ? "default" : "outline"}
+                        onClick={() => setNuevoCodigoValor(codigo * 1000)}
                       >
                         {codigo}
                       </Button>
                     ))}
                   </div>
                   <Input
-                    type="number"
-                    min={0}
-                    placeholder="Valor manual (ej: 7)"
-                    value={nuevoCodigoValor}
-                    onChange={(e) => setNuevoCodigoValor(e.target.value === "" ? "" : Number(e.target.value))}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="10 = 10.000"
+                    value={nuevoCodigoValor === "" ? "" : formatCOPInput(nuevoCodigoValor)}
+                    onChange={(e) =>
+                      setNuevoCodigoValor(
+                        e.target.value ? parseCodigoManualInput(e.target.value) : ""
+                      )
+                    }
                     className="h-11"
                   />
                 </div>
@@ -745,14 +748,14 @@ export function SalesTerminal({ empleados, onSaleRegistered }: SalesTerminalProp
                       </div>
                       <div className="space-y-1">
                         <Label htmlFor={`codigo-${item.clientId}`} className="text-sm">
-                          Codigo por unidad (miles COP)
+                          Código 
                         </Label>
                         <div className="flex items-center gap-2">
                           <Input
                             id={`codigo-${item.clientId}`}
                             type="text"
-                            inputMode="decimal"
-                            value={valoresCarrito[item.clientId]?.codigo ?? String(item.valorCodigo / 1000)}
+                            inputMode="numeric"
+                            value={valoresCarrito[item.clientId]?.codigo ?? formatCOPInput(item.valorCodigo)}
                             onChange={(e) =>
                               actualizarCodigo(item.clientId, e.target.value, e.target.selectionStart ?? e.target.value.length)
                             }

@@ -205,7 +205,16 @@ export function TodaySalesDialog({ sedes }: TodaySalesDialogProps) {
               </TableHeader>
               <TableBody>
                 {ventas.map((venta) => (
-                  <TableRow key={venta.id}>
+                  <TableRow
+                    key={venta.id}
+                    className={
+                      venta.tipoMovimiento === "separado_abono"
+                        ? "bg-amber-50"
+                        : venta.tipoMovimiento === "separado_retiro"
+                          ? "bg-rose-50"
+                          : ""
+                    }
+                  >
                     <TableCell className="whitespace-nowrap">{formatFechaHora(venta.fecha)}</TableCell>
                     <TableCell>{venta.empleado}</TableCell>
                     <TableCell>{venta.sede}</TableCell>

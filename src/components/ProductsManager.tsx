@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { createProduct, updateProduct, setProductActive } from "@/actions/products";
+import { formatCOPInput, parseCOPInput, parseCodigoManualInput } from "@/lib/currency-input";
 import type { Producto } from "@/lib/types";
 
 function formatCOP(valor: number) {
@@ -43,7 +44,7 @@ export function ProductsManager({ productos }: ProductsManagerProps) {
       const resultado = await createProduct({
         nombre: nombre.trim(),
         precioBase: precioNum,
-        codigoTiemple: Number(codigo || 0),
+        codigoTiemple: parseCOPInput(codigo),
       });
       if (typeof resultado === "number") {
         setNombre("");
@@ -59,7 +60,7 @@ export function ProductsManager({ productos }: ProductsManagerProps) {
     setEdicion({
       nombre: producto.nombre,
       precio: String(producto.precio_base),
-      codigo: String(producto.codigo_tiemple),
+      codigo: formatCOPInput(producto.codigo_tiemple),
     });
   }
 
@@ -69,7 +70,7 @@ export function ProductsManager({ productos }: ProductsManagerProps) {
         id,
         nombre: edicion.nombre.trim(),
         precioBase: Number(edicion.precio),
-        codigoTiemple: Number(edicion.codigo || 0),
+        codigoTiemple: parseCOPInput(edicion.codigo),
       });
       if (resultado.success) {
         setEditandoId(null);
@@ -111,11 +112,18 @@ export function ProductsManager({ productos }: ProductsManagerProps) {
             <Label htmlFor="codigo-producto">Codigo (COP)</Label>
             <Input
               id="codigo-producto"
-              type="number"
-              min={0}
+              type="text"
+              inputMode="numeric"
               value={codigo}
-              onChange={(e) => setCodigo(e.target.value)}
+              onChange={(e) =>
+                setCodigo(
+                  e.target.value
+                    ? formatCOPInput(parseCodigoManualInput(e.target.value))
+                    : ""
+                )
+              }
               className="w-32"
+              placeholder="10 = 10.000"
             />
           </div>
           <Button type="button" disabled={pending} onClick={agregarProducto} className="gap-1">
@@ -177,10 +185,19 @@ export function ProductsManager({ productos }: ProductsManagerProps) {
                     <TableCell>
                       {enEdicion ? (
                         <Input
-                          type="number"
+                          type="text"
+                          inputMode="numeric"
                           value={edicion.codigo}
-                          onChange={(e) => setEdicion((prev) => ({ ...prev, codigo: e.target.value }))}
+                          onChange={(e) =>
+                            setEdicion((prev) => ({
+                              ...prev,
+                              codigo: e.target.value
+                                ? formatCOPInput(parseCodigoManualInput(e.target.value))
+                                : "",
+                            }))
+                          }
                           className="w-28"
+                          placeholder="10 = 10.000"
                         />
                       ) : producto.codigo_tiemple > 0 ? (
                         formatCOP(producto.codigo_tiemple)
