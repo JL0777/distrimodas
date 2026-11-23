@@ -1,5 +1,4 @@
 "use client";
-
 import { useEffect, useState } from "react";
 import { ListOrdered, Loader2, Search } from "lucide-react";
 import { getTodaySalesPage } from "@/actions/sales";
@@ -48,7 +47,6 @@ export function TodaySalesDialog({ sedes }: TodaySalesDialogProps) {
   const [metodoPago, setMetodoPago] = useState("todos");
   const [ventas, setVentas] = useState<VentaFeedItem[]>([]);
   const [totalRegistros, setTotalRegistros] = useState(0);
-  const [totalVendido, setTotalVendido] = useState(0);
   const [hayMas, setHayMas] = useState(false);
   const [cargando, setCargando] = useState(false);
   const [cargandoMas, setCargandoMas] = useState(false);
@@ -71,7 +69,6 @@ export function TodaySalesDialog({ sedes }: TodaySalesDialogProps) {
         if (!cancelado) {
           setVentas(page.ventas);
           setTotalRegistros(page.totalRegistros);
-          setTotalVendido(page.totalVendido);
           setHayMas(page.hayMas);
         }
       } catch (loadError) {
@@ -101,7 +98,6 @@ export function TodaySalesDialog({ sedes }: TodaySalesDialogProps) {
       });
       setVentas((actuales) => [...actuales, ...page.ventas]);
       setTotalRegistros(page.totalRegistros);
-      setTotalVendido(page.totalVendido);
       setHayMas(page.hayMas);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "No se pudieron cargar más ventas.");
@@ -169,7 +165,6 @@ export function TodaySalesDialog({ sedes }: TodaySalesDialogProps) {
           <span>
             {cargando ? "Buscando..." : `${ventas.length} de ${totalRegistros} ventas cargadas`}
           </span>
-          <span className="font-semibold">{formatCOP(totalVendido)}</span>
         </div>
 
         {error && (

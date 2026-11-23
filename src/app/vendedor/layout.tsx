@@ -4,7 +4,7 @@ import { auth } from "@/auth";
 import { logout } from "@/actions/auth";
 import { Button } from "@/components/ui/button";
 import { AccessibilityControls } from "@/components/AccessibilityControls";
-import { BookmarkCheck, LogOut, ShoppingCart, Sparkles } from "lucide-react";
+import { BookmarkCheck, LogOut, ShoppingCart, Sparkles, HandCoins } from "lucide-react";
 import Link from "next/link";
 
 export default async function VendedorLayout({ children }: { children: React.ReactNode }) {
@@ -39,6 +39,13 @@ export default async function VendedorLayout({ children }: { children: React.Rea
               >
                 <BookmarkCheck className="size-4" />
                 Separados
+              </Link>
+              <Link
+                href="/vendedor/creditos"
+                className="inline-flex h-10 items-center gap-2 rounded-xl border border-amber-200 bg-white px-3 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-amber-50 hover:text-amber-800"
+              >
+                <HandCoins className="size-4" />
+                Créditos
               </Link>
             </nav>
             <form action={logout}>

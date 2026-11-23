@@ -54,6 +54,21 @@ AND LOWER(dv.nombre_producto) NOT LIKE '%gorra de cocina%'
 AND LOWER(dv.nombre_producto) NOT LIKE '%gorras cocina%'
 AND LOWER(dv.nombre_producto) NOT LIKE '%gorras de cocina%'`;
 
+const creditProductFilter = `(
+  LOWER(ci.nombre_producto) LIKE '%gorra%'
+  OR LOWER(ci.nombre_producto) LIKE '%sombrero%'
+  OR LOWER(ci.nombre_producto) LIKE '%pava%'
+  OR LOWER(ci.nombre_producto) LIKE '%guante%'
+)
+AND LOWER(ci.nombre_producto) NOT LIKE '%guante cocina%'
+AND LOWER(ci.nombre_producto) NOT LIKE '%guante de cocina%'
+AND LOWER(ci.nombre_producto) NOT LIKE '%guantes cocina%'
+AND LOWER(ci.nombre_producto) NOT LIKE '%guantes de cocina%'
+AND LOWER(ci.nombre_producto) NOT LIKE '%gorra cocina%'
+AND LOWER(ci.nombre_producto) NOT LIKE '%gorra de cocina%'
+AND LOWER(ci.nombre_producto) NOT LIKE '%gorras cocina%'
+AND LOWER(ci.nombre_producto) NOT LIKE '%gorras de cocina%'`;
+
 function isMondayDate(value: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const parsed = new Date(`${value}T00:00:00.000Z`);
@@ -94,7 +109,8 @@ export async function getJoseWeeklyReport(weekStart?: string): Promise<JoseWeekl
   }
   const selectedWeek = weekStart ?? currentWeek;
 
-  const [itemRows] = await pool.query(
+  const [itemRows, creditItemRows, creditSummaryRows] = await Promise.all([
+    pool.query(
     `SELECT v.id AS sale_id, dv.id AS item_id, v.fecha, e.nombre AS vendedor, s.nombre AS sede,
             dv.nombre_producto AS articulo, dv.cantidad, dv.precio_unitario,
             dv.valor_codigo, v.total, v.metodo_pago,
@@ -115,7 +131,88 @@ export async function getJoseWeeklyReport(weekStart?: string): Promise<JoseWeekl
        AND ${productFilter}
      ORDER BY v.fecha DESC, v.id DESC, dv.id DESC`,
     [selectedWeek, selectedWeek]
-  );
+    ),
+    pool.query(
+      `SELECT cc.id AS sale_id, ci.id AS item_id,
+              COALESCE(cc.socio_liberado_en, cc.fecha) AS fecha,
+              ec.nombre AS vendedor, s.nombre AS sede,
+              ci.nombre_producto AS articulo, ci.cantidad, ci.precio_unitario,
+              CASE
+                WHEN LOWER(ci.nombre_producto) LIKE '%gorra%'
+                  OR LOWER(ci.nombre_producto) LIKE '%sombrero%' THEN 'gorra'
+                WHEN LOWER(ci.nombre_producto) LIKE '%pava%' THEN 'pava'
+                ELSE 'guante'
+              END AS categoria
+       FROM credito_cargos cc
+       INNER JOIN credito_cargo_items ci ON ci.cargo_id = cc.id
+       INNER JOIN credito_personas cp ON cp.id = cc.persona_id
+       INNER JOIN empleados ec ON ec.id = cc.empleado_id
+       INNER JOIN sedes s ON s.id = cc.sede_id
+       WHERE COALESCE(cc.socio_liberado_en, cc.fecha) >= ?
+         AND COALESCE(cc.socio_liberado_en, cc.fecha) < DATE_ADD(?, INTERVAL 7 DAY)
+         AND COALESCE((
+           SELECT SUM(cm.monto)
+           FROM credito_movimientos cm
+           WHERE cm.persona_id = cc.persona_id
+             AND cm.tipo = 'abono'
+         ), 0) >= COALESCE((
+           SELECT SUM(ci_socio.subtotal)
+           FROM credito_cargo_items ci_socio
+           WHERE ci_socio.cargo_id = cc.id
+             AND (LOWER(ci_socio.nombre_producto) LIKE '%gorra%'
+               OR LOWER(ci_socio.nombre_producto) LIKE '%sombrero%'
+               OR LOWER(ci_socio.nombre_producto) LIKE '%pava%'
+               OR LOWER(ci_socio.nombre_producto) LIKE '%guante%')
+             AND LOWER(ci_socio.nombre_producto) NOT LIKE '%cocina%'
+         ), 0)
+         AND ${creditProductFilter}
+       ORDER BY fecha DESC, cc.id DESC, ci.id DESC`,
+      [selectedWeek, selectedWeek]
+    ),
+    pool.query(
+      `SELECT DATE_FORMAT(
+                DATE_SUB(DATE(COALESCE(cc.socio_liberado_en, cc.fecha)),
+                  INTERVAL WEEKDAY(COALESCE(cc.socio_liberado_en, cc.fecha)) DAY),
+                '%Y-%m-%d'
+              ) AS week_start,
+              SUM(CASE
+                WHEN LOWER(ci.nombre_producto) LIKE '%gorra%'
+                  OR LOWER(ci.nombre_producto) LIKE '%sombrero%' THEN ci.cantidad
+                ELSE 0
+              END) AS gorras,
+              SUM(CASE
+                WHEN LOWER(ci.nombre_producto) LIKE '%pava%' THEN ci.cantidad
+                ELSE 0
+              END) AS pavas,
+              SUM(CASE
+                WHEN LOWER(ci.nombre_producto) LIKE '%guante%' THEN ci.cantidad
+                ELSE 0
+              END) AS guantes,
+              SUM(ci.cantidad) AS total_unidades,
+              SUM(ci.subtotal) AS total_ventas,
+              COUNT(DISTINCT cc.id) AS cantidad_ventas
+       FROM credito_cargos cc
+       INNER JOIN credito_cargo_items ci ON ci.cargo_id = cc.id
+       WHERE COALESCE((
+               SELECT SUM(cm.monto)
+               FROM credito_movimientos cm
+               WHERE cm.persona_id = cc.persona_id
+                 AND cm.tipo = 'abono'
+             ), 0) >= COALESCE((
+               SELECT SUM(ci_socio.subtotal)
+               FROM credito_cargo_items ci_socio
+               WHERE ci_socio.cargo_id = cc.id
+                 AND (LOWER(ci_socio.nombre_producto) LIKE '%gorra%'
+                   OR LOWER(ci_socio.nombre_producto) LIKE '%sombrero%'
+                   OR LOWER(ci_socio.nombre_producto) LIKE '%pava%'
+                   OR LOWER(ci_socio.nombre_producto) LIKE '%guante%')
+                 AND LOWER(ci_socio.nombre_producto) NOT LIKE '%cocina%'
+             ), 0)
+         AND ${creditProductFilter}
+       GROUP BY week_start
+       ORDER BY week_start DESC`
+    ),
+  ]);
 
   const [summaryRows] = await pool.query(
     `SELECT DATE_FORMAT(
@@ -147,8 +244,8 @@ export async function getJoseWeeklyReport(weekStart?: string): Promise<JoseWeekl
      ORDER BY week_start DESC`
   );
 
-  const weeks = (
-    summaryRows as {
+  const weekMap = new Map<string, JoseWeekSummary>();
+  for (const row of summaryRows as {
       week_start: string | Date;
       gorras: number;
       pavas: number;
@@ -157,12 +254,11 @@ export async function getJoseWeeklyReport(weekStart?: string): Promise<JoseWeekl
       total_ventas: number;
       total_codigos: number;
       cantidad_ventas: number;
-    }[]
-  ).map((row) => {
+    }[]) {
     const start = toIsoDate(row.week_start);
     const endDate = new Date(`${start}T00:00:00.000Z`);
     endDate.setUTCDate(endDate.getUTCDate() + 6);
-    return {
+    weekMap.set(start, {
       weekStart: start,
       weekEnd: endDate.toISOString().slice(0, 10),
       gorras: Number(row.gorras),
@@ -172,8 +268,40 @@ export async function getJoseWeeklyReport(weekStart?: string): Promise<JoseWeekl
       totalVentas: Number(row.total_ventas),
       totalCodigos: Number(row.total_codigos),
       cantidadVentas: Number(row.cantidad_ventas),
+    });
+  }
+  for (const row of creditSummaryRows[0] as {
+    week_start: string | Date;
+    gorras: number;
+    pavas: number;
+    guantes: number;
+    total_unidades: number;
+    total_ventas: number;
+    cantidad_ventas: number;
+  }[]) {
+    const start = toIsoDate(row.week_start);
+    const endDate = new Date(`${start}T00:00:00.000Z`);
+    endDate.setUTCDate(endDate.getUTCDate() + 6);
+    const current = weekMap.get(start) ?? {
+      weekStart: start,
+      weekEnd: endDate.toISOString().slice(0, 10),
+      gorras: 0,
+      pavas: 0,
+      guantes: 0,
+      totalUnidades: 0,
+      totalVentas: 0,
+      totalCodigos: 0,
+      cantidadVentas: 0,
     };
-  });
+    current.gorras += Number(row.gorras);
+    current.pavas += Number(row.pavas);
+    current.guantes += Number(row.guantes);
+    current.totalUnidades += Number(row.total_unidades);
+    current.totalVentas += Number(row.total_ventas);
+    current.cantidadVentas += Number(row.cantidad_ventas);
+    weekMap.set(start, current);
+  }
+  const weeks = [...weekMap.values()].sort((a, b) => b.weekStart.localeCompare(a.weekStart));
 
   const endDate = new Date(`${selectedWeek}T00:00:00.000Z`);
   endDate.setUTCDate(endDate.getUTCDate() + 6);
@@ -181,8 +309,9 @@ export async function getJoseWeeklyReport(weekStart?: string): Promise<JoseWeekl
   return {
     weekStart: selectedWeek,
     weekEnd: endDate.toISOString().slice(0, 10),
-    items: (
-      itemRows as {
+    items: [
+      ...(
+        itemRows[0] as {
         sale_id: number;
         item_id: number;
         fecha: string | Date;
@@ -198,8 +327,8 @@ export async function getJoseWeeklyReport(weekStart?: string): Promise<JoseWeekl
         pago_tarjeta: number | null;
         pago_transferencia: number | null;
         categoria: JoseProductCategory;
-      }[]
-    ).map((row) => ({
+        }[]
+      ).map((row) => ({
       saleId: row.sale_id,
       itemId: row.item_id,
       fecha: toIsoTimestamp(row.fecha),
@@ -219,7 +348,34 @@ export async function getJoseWeeklyReport(weekStart?: string): Promise<JoseWeekl
         .filter(([, amount]) => Number(amount) > 0)
         .map(([method, amount]) => `${method} ${Number(amount).toLocaleString("es-CO")}`)
         .join(" · "),
-    })),
+      })),
+      ...(
+        creditItemRows[0] as {
+          sale_id: number;
+          item_id: number;
+          fecha: string | Date;
+          vendedor: string;
+          sede: string;
+          articulo: string;
+          cantidad: number;
+          precio_unitario: number;
+          categoria: JoseProductCategory;
+        }[]
+      ).map((row) => ({
+        saleId: row.sale_id,
+        itemId: row.item_id,
+        fecha: toIsoTimestamp(row.fecha),
+        vendedor: row.vendedor,
+        sede: row.sede,
+        articulo: row.articulo,
+        categoria: row.categoria,
+        cantidad: Number(row.cantidad),
+        precioUnitario: Number(row.precio_unitario),
+        total: Number(row.precio_unitario) * Number(row.cantidad),
+        totalCodigo: 0,
+        metodoPago: "Abono a crédito completado",
+      })),
+    ].sort((a, b) => b.fecha.localeCompare(a.fecha)),
     weeks,
   };
 }

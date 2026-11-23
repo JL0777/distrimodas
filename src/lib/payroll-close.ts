@@ -110,7 +110,7 @@ export async function closePendingPayrollDays(): Promise<string[]> {
      LEFT JOIN liquidaciones l ON l.fecha = DATE(v.fecha)
      WHERE DATE(v.fecha) < CURDATE()
        AND l.id IS NULL
-       AND v.tipo_movimiento <> 'separado_abono'
+       AND v.tipo_movimiento NOT IN ('separado_abono', 'credito_abono')
      GROUP BY DATE(v.fecha)
      ORDER BY DATE(v.fecha) ASC`
   );
@@ -121,7 +121,8 @@ export async function closePendingPayrollDays(): Promise<string[]> {
     const [employeeRows] = await pool.query(
       `SELECT DISTINCT empleado_id
        FROM ventas
-       WHERE DATE(fecha) = ? AND tipo_movimiento <> 'separado_abono'`,
+       WHERE DATE(fecha) = ?
+         AND tipo_movimiento NOT IN ('separado_abono', 'credito_abono')`,
       [fecha]
     );
     const empleadoIds = (employeeRows as { empleado_id: number }[]).map(

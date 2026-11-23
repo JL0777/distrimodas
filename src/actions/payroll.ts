@@ -38,7 +38,8 @@ export async function getTodaySalesSummary(): Promise<{
   const [empleadosConVentasRows] = await pool.query(
     `SELECT DISTINCT empleado_id
      FROM ventas
-     WHERE DATE(fecha) = CURDATE() AND tipo_movimiento <> 'separado_abono'`
+     WHERE DATE(fecha) = CURDATE()
+       AND tipo_movimiento NOT IN ('separado_abono', 'credito_abono')`
   );
   const empleadosConVentas = (
     empleadosConVentasRows as { empleado_id: number }[]
