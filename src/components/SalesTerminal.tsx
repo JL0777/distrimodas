@@ -778,7 +778,7 @@ export function SalesTerminal({ empleados, onSaleRegistered }: SalesTerminalProp
                     </div>
                   </div>
                   <div className="flex items-center gap-1">
-                    <div className="flex items-center gap-1 sm:hidden">
+                    <div className="flex items-center gap-1">
                       <Button
                         type="button"
                         size="icon"
@@ -802,14 +802,6 @@ export function SalesTerminal({ empleados, onSaleRegistered }: SalesTerminalProp
                         <Plus className="size-4" />
                       </Button>
                     </div>
-                    <Input
-                      type="number"
-                      min={1}
-                      aria-label={`Cantidad de ${item.nombre}`}
-                      value={item.cantidad}
-                      onChange={(e) => actualizarCantidad(item.clientId, Number(e.target.value))}
-                      className="hidden h-11 w-20 sm:block"
-                    />
                     <Button
                       type="button"
                       size="icon"

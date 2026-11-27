@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { PoolConnection } from "mysql2/promise";
 import { revalidatePath } from "next/cache";
 import { getPool } from "@/lib/db";
+import { normalizarCodigo } from "@/lib/currency-input";
 import type { Producto } from "@/lib/types";
 
 // Busca productos activos cuyo nombre coincida con el texto (usado por el
@@ -45,7 +46,7 @@ export async function createProduct(
   const [result] = await runner.query(
     `INSERT INTO productos (nombre, precio_base, codigo_tiemple, activo)
      VALUES (?, ?, ?, TRUE)`,
-    [data.nombre, data.precioBase, data.codigoTiemple]
+    [data.nombre, data.precioBase, normalizarCodigo(data.codigoTiemple)]
   );
   if (!conn) revalidatePath("/admin/productos");
   return (result as { insertId: number }).insertId;
@@ -86,7 +87,12 @@ export async function updateProduct(input: ActualizarProductoInput): Promise<Pro
   const pool = getPool();
   await pool.query(
     `UPDATE productos SET nombre = ?, precio_base = ?, codigo_tiemple = ? WHERE id = ?`,
-    [parsed.data.nombre, parsed.data.precioBase, parsed.data.codigoTiemple, parsed.data.id]
+    [
+      parsed.data.nombre,
+      parsed.data.precioBase,
+      normalizarCodigo(parsed.data.codigoTiemple),
+      parsed.data.id,
+    ]
   );
   revalidatePath("/admin/productos");
   return { success: true };

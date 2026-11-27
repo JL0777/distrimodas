@@ -4,6 +4,7 @@ import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { getPool } from "@/lib/db";
+import { normalizarCodigo } from "@/lib/currency-input";
 import { createProduct } from "@/actions/products";
 import type { MetodoPago } from "@/lib/types";
 
@@ -13,7 +14,7 @@ const itemVentaSchema = z.object({
   precioUnitario: z.number().positive(),
   cantidad: z.number().int().positive(),
   tieneCodigo: z.boolean(),
-  valorCodigo: z.number().min(0),
+  valorCodigo: z.number().min(0).transform(normalizarCodigo),
 }).refine(
   (item) => item.tieneCodigo ? item.valorCodigo > 0 : item.valorCodigo === 0,
   {

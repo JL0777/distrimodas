@@ -8,7 +8,9 @@ export function parseCOPInput(value: string): number {
 }
 
 export function parseCodigoManualInput(value: string): number {
-  const amount = parseCOPInput(value);
-  if (!amount) return 0;
-  return value.includes(".") || value.includes(",") ? amount : amount * 1000;
+  return parseCOPInput(value);
+}
+
+export function normalizarCodigo(value: number): number {
+  return value > 0 && value < 1000 ? value * 1000 : value;
 }

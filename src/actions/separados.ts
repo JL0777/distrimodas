@@ -4,6 +4,7 @@ import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
 import { createProduct } from "@/actions/products";
+import { normalizarCodigo } from "@/lib/currency-input";
 import { getPool } from "@/lib/db";
 import type { MetodoPago } from "@/lib/types";
 
@@ -14,7 +15,7 @@ const itemSeparadoSchema = z.object({
   nombre: z.string().trim().min(1).max(200),
   cantidad: z.number().int().positive(),
   precioUnitario: z.number().positive(),
-  valorCodigo: z.number().min(0),
+  valorCodigo: z.number().min(0).transform(normalizarCodigo),
 }).refine(
   (item) => item.valorCodigo === 0 || item.precioUnitario > item.valorCodigo,
   { message: "El precio del artículo debe ser mayor que su código." }
