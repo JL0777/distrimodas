@@ -1,16 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Radio, Tag } from "lucide-react";
+import { Check, Eye, Loader2, Pencil, Radio, Tag, Trash2, X } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { TodaySalesDialog } from "@/components/TodaySalesDialog";
-import { getTodaySalesList } from "@/actions/sales";
+import { SaleDetailDialog } from "@/components/SaleDetailDialog";
+import { SaleEditDialog } from "@/components/SaleEditDialog";
+import { deleteSale, getTodaySalesList } from "@/actions/sales";
 import type { VentaFeedItem } from "@/actions/sales";
-import type { Sede } from "@/lib/types";
+import type { Empleado, Sede } from "@/lib/types";
 
 const POLL_MS = 4000;
 
@@ -33,6 +35,7 @@ function formatFechaHora(fecha: string) {
 interface LiveSalesTableProps {
   sedeId: number | null;
   sedes: Sede[];
+  empleados: Empleado[];
   onSedeChange: (sedeId: number | null) => void;
 }
 
@@ -43,25 +46,63 @@ function getSedeLabel(nombre: string) {
   return nombre;
 }
 
-export function LiveSalesTable({ sedeId, sedes, onSedeChange }: LiveSalesTableProps) {
+export function LiveSalesTable({ sedeId, sedes, empleados, onSedeChange }: LiveSalesTableProps) {
   const [ventas, setVentas] = useState<VentaFeedItem[]>([]);
   const [resaltarNoEfectivo, setResaltarNoEfectivo] = useState(false);
   const [resaltarArticulosSocio, setResaltarArticulosSocio] = useState(false);
+  const [detalleId, setDetalleId] = useState<number | null>(null);
+  const [editarId, setEditarId] = useState<number | null>(null);
+  const [confirmarId, setConfirmarId] = useState<number | null>(null);
+  const [eliminandoId, setEliminandoId] = useState<number | null>(null);
+  const [errorAccion, setErrorAccion] = useState<string | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  async function refrescarVentas() {
+    try {
+      setVentas(await getTodaySalesList(sedeId));
+      setErrorAccion(null);
+    } catch (error) {
+      setErrorAccion(error instanceof Error ? error.message : "No se pudieron cargar las ventas.");
+    }
+  }
 
   useEffect(() => {
     let cancelado = false;
     async function cargar() {
-      const data = await getTodaySalesList(sedeId);
-      if (!cancelado) setVentas(data);
+      try {
+        const data = await getTodaySalesList(sedeId);
+        if (!cancelado) setVentas(data);
+      } catch (error) {
+        if (!cancelado) {
+          setErrorAccion(error instanceof Error ? error.message : "No se pudieron cargar las ventas.");
+        }
+      }
     }
-    cargar();
+    void cargar();
     intervalRef.current = setInterval(cargar, POLL_MS);
     return () => {
       cancelado = true;
       if (intervalRef.current) clearInterval(intervalRef.current);
     };
   }, [sedeId]);
+
+  async function confirmarEliminar(id: number) {
+    setErrorAccion(null);
+    setEliminandoId(id);
+    try {
+      const result = await deleteSale(id);
+      if (!result.success) {
+        setErrorAccion(result.error ?? "No se pudo eliminar la venta.");
+        return;
+      }
+      setVentas((current) => current.filter((sale) => sale.id !== id));
+      setConfirmarId(null);
+    } catch (error) {
+      setErrorAccion(error instanceof Error ? error.message : "No se pudo eliminar la venta.");
+    } finally {
+      setEliminandoId(null);
+    }
+  }
 
   return (
     <Card>
@@ -114,11 +155,14 @@ export function LiveSalesTable({ sedeId, sedes, onSedeChange }: LiveSalesTablePr
         </CardTitle>
       </CardHeader>
       <CardContent>
+        {errorAccion && (
+          <p role="alert" className="mb-3 text-sm text-destructive">{errorAccion}</p>
+        )}
         {ventas.length === 0 ? (
           <p className="text-sm text-muted-foreground">No hay ventas registradas para esta selección.</p>
         ) : (
           <ScrollArea className="h-96">
-            <Table>
+            <Table className="min-w-[1120px]">
               <TableHeader>
                 <TableRow>
                   <TableHead>Fecha</TableHead>
@@ -129,6 +173,7 @@ export function LiveSalesTable({ sedeId, sedes, onSedeChange }: LiveSalesTablePr
                   <TableHead>Nota</TableHead>
                   <TableHead>Codigo</TableHead>
                   <TableHead className="text-right">Total</TableHead>
+                  <TableHead className="text-right">Acciones</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -178,13 +223,87 @@ export function LiveSalesTable({ sedeId, sedes, onSedeChange }: LiveSalesTablePr
                       )}
                     </TableCell>
                     <TableCell className="text-right font-medium">{formatCOP(venta.total)}</TableCell>
+                    <TableCell>
+                      <div className="flex justify-end gap-1">
+                        <Button
+                          type="button"
+                          size="icon"
+                          variant="ghost"
+                          aria-label={`Ver detalle de venta ${venta.id}`}
+                          title="Ver detalle"
+                          onClick={() => setDetalleId(venta.id)}
+                        >
+                          <Eye className="size-4" />
+                        </Button>
+                        {venta.tipoMovimiento === "venta" && (
+                          <>
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              aria-label={`Editar venta ${venta.id}`}
+                              title="Editar venta"
+                              onClick={() => setEditarId(venta.id)}
+                            >
+                              <Pencil className="size-4" />
+                            </Button>
+                            {confirmarId === venta.id ? (
+                              <>
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="destructive"
+                                  aria-label={`Confirmar eliminación de venta ${venta.id}`}
+                                  title="Confirmar eliminar"
+                                  disabled={eliminandoId === venta.id}
+                                  onClick={() => void confirmarEliminar(venta.id)}
+                                >
+                                  {eliminandoId === venta.id
+                                    ? <Loader2 className="size-4 animate-spin" />
+                                    : <Check className="size-4" />}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  aria-label={`Cancelar eliminación de venta ${venta.id}`}
+                                  title="Cancelar"
+                                  onClick={() => setConfirmarId(null)}
+                                >
+                                  <X className="size-4" />
+                                </Button>
+                              </>
+                            ) : (
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                aria-label={`Eliminar venta ${venta.id}`}
+                                title="Eliminar venta"
+                                onClick={() => setConfirmarId(venta.id)}
+                              >
+                                <Trash2 className="size-4" />
+                              </Button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
+            <ScrollBar orientation="horizontal" />
           </ScrollArea>
         )}
       </CardContent>
+      <SaleDetailDialog ventaId={detalleId} onOpenChange={(open) => !open && setDetalleId(null)} />
+      <SaleEditDialog
+        ventaId={editarId}
+        empleados={empleados}
+        onOpenChange={(open) => !open && setEditarId(null)}
+        onSaved={() => void refrescarVentas()}
+      />
     </Card>
   );
 }

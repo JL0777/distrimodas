@@ -15,7 +15,12 @@ import {
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
-import { getTodaySalesSummary, closeDayPayroll } from "@/actions/payroll";
+import {
+  closeDayPayroll,
+  closePastDayPayroll,
+  getPastDaySalesSummary,
+  getTodaySalesSummary,
+} from "@/actions/payroll";
 import { calcularLiquidacion } from "@/lib/payroll";
 import type { Empleado } from "@/lib/types";
 
@@ -27,12 +32,28 @@ function formatCOP(valor: number) {
   });
 }
 
+function formatFecha(value: string) {
+  return new Intl.DateTimeFormat("es-CO", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${value}T00:00:00.000Z`));
+}
+
 interface CloseDayModalProps {
   empleados: Empleado[];
   yaLiquidadoInicial?: boolean;
+  fecha?: string;
+  onSuccess?: () => void;
 }
 
-export function CloseDayModal({ empleados, yaLiquidadoInicial = false }: CloseDayModalProps) {
+export function CloseDayModal({
+  empleados,
+  yaLiquidadoInicial = false,
+  fecha,
+  onSuccess,
+}: CloseDayModalProps) {
   const [open, setOpen] = useState(false);
   const [cargando, setCargando] = useState(false);
   const [seleccionados, setSeleccionados] = useState<Set<number>>(new Set());
@@ -52,23 +73,33 @@ export function CloseDayModal({ empleados, yaLiquidadoInicial = false }: CloseDa
     async function cargarResumen() {
       setCargando(true);
       setMensaje(null);
+      setResumen(null);
       try {
-        const data = await getTodaySalesSummary();
+        const data = fecha
+          ? await getPastDaySalesSummary(fecha)
+          : await getTodaySalesSummary();
         if (!cancelado) {
           setResumen(data);
           setSeleccionados(
             new Set(data.yaLiquidado ? data.empleadosLiquidados : data.empleadosConVentas)
           );
         }
+      } catch (error) {
+        if (!cancelado) {
+          setMensaje({
+            tipo: "error",
+            texto: error instanceof Error ? error.message : "No se pudo cargar el resumen del día.",
+          });
+        }
       } finally {
         if (!cancelado) setCargando(false);
       }
     }
-    cargarResumen();
+    void cargarResumen();
     return () => {
       cancelado = true;
     };
-  }, [open]);
+  }, [fecha, open]);
 
   function toggleEmpleado(id: number) {
     setSeleccionados((prev) => {
@@ -91,13 +122,26 @@ export function CloseDayModal({ empleados, yaLiquidadoInicial = false }: CloseDa
     }
     setEnviando(true);
     try {
-      const resultado = await closeDayPayroll(Array.from(seleccionados), resumen?.yaLiquidado ?? false);
+      const resultado = fecha
+        ? await closePastDayPayroll(fecha, Array.from(seleccionados))
+        : await closeDayPayroll(Array.from(seleccionados), resumen?.yaLiquidado ?? false);
       if (resultado.success) {
-        setMensaje({ tipo: "ok", texto: "Liquidacion del dia guardada correctamente" });
+        setMensaje({
+          tipo: "ok",
+          texto: fecha
+            ? `Liquidación del ${fecha} guardada correctamente.`
+            : "Liquidacion del dia guardada correctamente",
+        });
         setResumen((prev) => (prev ? { ...prev, yaLiquidado: true, empleadosLiquidados: Array.from(seleccionados) } : prev));
+        onSuccess?.();
       } else {
         setMensaje({ tipo: "error", texto: resultado.error ?? "No se pudo liquidar el dia" });
       }
+    } catch (error) {
+      setMensaje({
+        tipo: "error",
+        texto: error instanceof Error ? error.message : "No se pudo liquidar el día.",
+      });
     } finally {
       setEnviando(false);
     }
@@ -106,13 +150,28 @@ export function CloseDayModal({ empleados, yaLiquidadoInicial = false }: CloseDa
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
-        render={<Button variant="secondary">{yaLiquidadoInicial ? "Recalcular Liquidacion" : "Cierre de Dia"}</Button>}
+        render={
+          <Button
+            type="button"
+            size={fecha ? "sm" : "default"}
+            variant={fecha ? "outline" : "secondary"}
+            className={fecha ? "h-7 w-full border-amber-300 px-2 text-[10px] text-amber-800 hover:bg-amber-50" : ""}
+            aria-label={fecha ? `Calcular liquidación del ${formatFecha(fecha)}` : undefined}
+            title={fecha ? `Calcular liquidación del ${formatFecha(fecha)}` : undefined}
+          >
+            {fecha ? "Calcular" : yaLiquidadoInicial ? "Recalcular Liquidacion" : "Cierre de Dia"}
+          </Button>
+        }
       />
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>Cierre de Dia - Liquidacion de Nomina</DialogTitle>
+          <DialogTitle>
+            {fecha ? `Liquidación del ${formatFecha(fecha)}` : "Cierre de Dia - Liquidacion de Nomina"}
+          </DialogTitle>
           <DialogDescription>
-            Selecciona los empleados que asistieron hoy en ambas sedes para calcular el pago.
+            {fecha
+              ? "Selecciona quiénes asistieron ese día. Esta operación solo registra esa fecha y no modifica las ventas ni la liquidación de hoy."
+              : "Selecciona los empleados que asistieron hoy en ambas sedes para calcular el pago."}
           </DialogDescription>
         </DialogHeader>
 
@@ -126,8 +185,9 @@ export function CloseDayModal({ empleados, yaLiquidadoInicial = false }: CloseDa
           <>
             {resumen.yaLiquidado && (
               <p className="rounded-md bg-muted p-3 text-sm">
-                El dia de hoy ya fue liquidado. Puedes ajustar los asistentes y recalcular; esto reemplazara la
-                liquidacion existente.
+                {fecha
+                  ? `El día ${formatFecha(fecha)} ya fue liquidado y no se reemplazará desde esta opción.`
+                  : "El día de hoy ya fue liquidado. Puedes ajustar los asistentes y recalcular; esto reemplazará la liquidación existente."}
               </p>
             )}
 
@@ -192,6 +252,9 @@ export function CloseDayModal({ empleados, yaLiquidadoInicial = false }: CloseDa
               </Button>
             </DialogFooter>
           </>
+        )}
+        {!cargando && !resumen && mensaje && (
+          <p role="alert" className="text-sm text-destructive">{mensaje.texto}</p>
         )}
       </DialogContent>
     </Dialog>

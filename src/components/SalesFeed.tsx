@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ListOrdered, Eye, Trash2, Loader2, Check, X, Radio, Tag } from "lucide-react";
+import { ListOrdered, Eye, Trash2, Loader2, Check, X, Radio, Tag, Pencil } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
+import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import {
   Table,
   TableBody,
@@ -17,8 +17,9 @@ import {
 import { getTodaySalesList, deleteSale } from "@/actions/sales";
 import type { VentaFeedItem } from "@/actions/sales";
 import { SaleDetailDialog } from "@/components/SaleDetailDialog";
+import { SaleEditDialog } from "@/components/SaleEditDialog";
 import { TodaySalesDialog } from "@/components/TodaySalesDialog";
-import type { Sede } from "@/lib/types";
+import type { Empleado, Sede } from "@/lib/types";
 
 const POLL_MS = 4000;
 
@@ -41,13 +42,15 @@ function formatHora(fecha: string) {
 interface SalesFeedProps {
   refreshSignal: number;
   sedes: Sede[];
+  empleados: Empleado[];
 }
 
-export function SalesFeed({ refreshSignal, sedes }: SalesFeedProps) {
+export function SalesFeed({ refreshSignal, sedes, empleados }: SalesFeedProps) {
   const [ventas, setVentas] = useState<VentaFeedItem[]>([]);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [sedeId, setSedeId] = useState<number | null>(null);
   const [detalleId, setDetalleId] = useState<number | null>(null);
+  const [editarId, setEditarId] = useState<number | null>(null);
   const [resaltarNoEfectivo, setResaltarNoEfectivo] = useState(false);
   const [resaltarArticulosSocio, setResaltarArticulosSocio] = useState(false);
   const [confirmarId, setConfirmarId] = useState<number | null>(null);
@@ -98,6 +101,15 @@ export function SalesFeed({ refreshSignal, sedes }: SalesFeedProps) {
     } finally {
       setEliminandoId(null);
       setConfirmarId(null);
+    }
+  }
+
+  async function refrescarVentas() {
+    try {
+      setVentas(await getTodaySalesList(sedeId));
+      setErrorCarga(null);
+    } catch (error) {
+      setErrorCarga(error instanceof Error ? error.message : "No se pudieron cargar las ventas.");
     }
   }
 
@@ -249,46 +261,58 @@ export function SalesFeed({ refreshSignal, sedes }: SalesFeedProps) {
                             <Eye className="size-4" />
                           </Button>
                           {venta.tipoMovimiento === "venta" && (
-                            confirmarId === venta.id ? (
-                              <>
-                              <Button
-                                type="button"
-                                size="icon"
-                                variant="destructive"
-                                aria-label={`Confirmar eliminación de venta ${venta.id}`}
-                                title="Confirmar eliminar"
-                                disabled={eliminandoId === venta.id}
-                                onClick={() => confirmarEliminar(venta.id)}
-                              >
-                                {eliminandoId === venta.id ? (
-                                  <Loader2 className="size-4 animate-spin" />
-                                ) : (
-                                  <Check className="size-4" />
-                                )}
-                              </Button>
+                            <>
                               <Button
                                 type="button"
                                 size="icon"
                                 variant="ghost"
-                                aria-label={`Cancelar eliminación de venta ${venta.id}`}
-                                title="Cancelar"
-                                onClick={() => setConfirmarId(null)}
+                                aria-label={`Editar venta ${venta.id}`}
+                                title="Editar venta"
+                                onClick={() => setEditarId(venta.id)}
                               >
-                                <X className="size-4" />
+                                <Pencil className="size-4" />
                               </Button>
-                              </>
-                            ) : (
-                              <Button
-                                type="button"
-                                size="icon"
-                                variant="ghost"
-                                aria-label={`Eliminar venta ${venta.id}`}
-                                title="Eliminar venta"
-                                onClick={() => setConfirmarId(venta.id)}
-                              >
-                                <Trash2 className="size-4" />
-                              </Button>
-                            )
+                              {confirmarId === venta.id ? (
+                                <>
+                                  <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="destructive"
+                                    aria-label={`Confirmar eliminación de venta ${venta.id}`}
+                                    title="Confirmar eliminar"
+                                    disabled={eliminandoId === venta.id}
+                                    onClick={() => confirmarEliminar(venta.id)}
+                                  >
+                                    {eliminandoId === venta.id ? (
+                                      <Loader2 className="size-4 animate-spin" />
+                                    ) : (
+                                      <Check className="size-4" />
+                                    )}
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="ghost"
+                                    aria-label={`Cancelar eliminación de venta ${venta.id}`}
+                                    title="Cancelar"
+                                    onClick={() => setConfirmarId(null)}
+                                  >
+                                    <X className="size-4" />
+                                  </Button>
+                                </>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  aria-label={`Eliminar venta ${venta.id}`}
+                                  title="Eliminar venta"
+                                  onClick={() => setConfirmarId(venta.id)}
+                                >
+                                  <Trash2 className="size-4" />
+                                </Button>
+                              )}
+                            </>
                           )}
                         </div>
                       </TableCell>
@@ -297,11 +321,18 @@ export function SalesFeed({ refreshSignal, sedes }: SalesFeedProps) {
                 </TableBody>
               </Table>
             </div>
+            <ScrollBar orientation="horizontal" />
           </ScrollArea>
         )}
       </CardContent>
 
       <SaleDetailDialog ventaId={detalleId} onOpenChange={(open) => !open && setDetalleId(null)} />
+      <SaleEditDialog
+        ventaId={editarId}
+        empleados={empleados}
+        onOpenChange={(open) => !open && setEditarId(null)}
+        onSaved={() => void refrescarVentas()}
+      />
     </Card>
   );
 }

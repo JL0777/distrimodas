@@ -15,7 +15,7 @@ import { getDashboardResumen } from "@/actions/sales";
 import type { DashboardResumen } from "@/actions/sales";
 import { Card } from "@/components/ui/card";
 import { LiveSalesTable } from "@/components/LiveSalesTable";
-import type { Sede } from "@/lib/types";
+import type { Empleado, Sede } from "@/lib/types";
 
 const POLL_MS = 5000;
 
@@ -35,6 +35,7 @@ const METODOS_PAGO = {
 
 interface AdminDashboardLiveProps {
   sedes: Sede[];
+  empleados: Empleado[];
   sedeInicialId: number | null;
   resumenInicial: DashboardResumen;
   yaLiquidado: boolean;
@@ -42,6 +43,7 @@ interface AdminDashboardLiveProps {
 
 export function AdminDashboardLive({
   sedes,
+  empleados,
   sedeInicialId,
   resumenInicial,
   yaLiquidado,
@@ -86,7 +88,12 @@ export function AdminDashboardLive({
 
   return (
     <div className="space-y-5">
-      <LiveSalesTable sedeId={sedeId} sedes={sedes} onSedeChange={setSedeId} />
+      <LiveSalesTable
+        sedeId={sedeId}
+        sedes={sedes}
+        empleados={empleados}
+        onSedeChange={setSedeId}
+      />
 
       {error && (
         <p role="alert" className="rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">

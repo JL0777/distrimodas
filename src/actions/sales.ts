@@ -6,6 +6,7 @@ import { auth } from "@/auth";
 import { getPool } from "@/lib/db";
 import { normalizarCodigo } from "@/lib/currency-input";
 import { createProduct } from "@/actions/products";
+import { recalculatePayrollForDateInTransaction } from "@/lib/payroll-close";
 import type { MetodoPago } from "@/lib/types";
 
 const itemVentaSchema = z.object({
@@ -479,6 +480,7 @@ export async function getTodaySalesPage(input: {
 
 export interface VentaDetalleItem {
   id: number;
+  productoId: number;
   productoNombre: string;
   cantidad: number;
   precioUnitario: number;
@@ -489,6 +491,8 @@ export interface VentaDetalleItem {
 export interface VentaDetalle {
   id: number;
   fecha: string;
+  empleadoId: number;
+  sedeId: number;
   empleado: string;
   sede: string;
   metodoPago: MetodoPago;
@@ -502,7 +506,7 @@ export interface VentaDetalle {
 export async function getSaleDetail(ventaId: number): Promise<VentaDetalle | null> {
   const pool = getPool();
   const [ventaRows] = await pool.query(
-    `SELECT v.id, v.fecha, v.total, v.metodo_pago, v.pago_efectivo, v.pago_tarjeta,
+    `SELECT v.id, v.fecha, v.empleado_id, v.sede_id, v.total, v.metodo_pago, v.pago_efectivo, v.pago_tarjeta,
             v.pago_transferencia, v.notas_transferencia, e.nombre AS empleado, s.nombre AS sede
      FROM ventas v
      INNER JOIN empleados e ON e.id = v.empleado_id
@@ -515,6 +519,8 @@ export async function getSaleDetail(ventaId: number): Promise<VentaDetalle | nul
     ventaRows as {
       id: number;
       fecha: string;
+      empleado_id: number;
+      sede_id: number;
       total: number;
       metodo_pago: MetodoPago;
       pago_efectivo: number | null;
@@ -528,7 +534,7 @@ export async function getSaleDetail(ventaId: number): Promise<VentaDetalle | nul
   if (!venta) return null;
 
   const [itemRows] = await pool.query(
-    `SELECT dv.id, COALESCE(dv.nombre_producto, p.nombre) AS producto_nombre,
+    `SELECT dv.id, dv.producto_id, COALESCE(dv.nombre_producto, p.nombre) AS producto_nombre,
             dv.cantidad, dv.precio_unitario, dv.es_venta_neta, dv.valor_codigo
      FROM detalle_ventas dv
      INNER JOIN productos p ON p.id = dv.producto_id
@@ -540,6 +546,8 @@ export async function getSaleDetail(ventaId: number): Promise<VentaDetalle | nul
   return {
     id: venta.id,
     fecha: venta.fecha,
+    empleadoId: Number(venta.empleado_id),
+    sedeId: Number(venta.sede_id),
     empleado: venta.empleado,
     sede: venta.sede,
     ...mapearPagosVenta(venta),
@@ -548,6 +556,7 @@ export async function getSaleDetail(ventaId: number): Promise<VentaDetalle | nul
     items: (
       itemRows as {
         id: number;
+        producto_id: number;
         producto_nombre: string;
         cantidad: number;
         precio_unitario: number;
@@ -556,6 +565,7 @@ export async function getSaleDetail(ventaId: number): Promise<VentaDetalle | nul
       }[]
     ).map((row) => ({
       id: row.id,
+      productoId: Number(row.producto_id),
       productoNombre: row.producto_nombre,
       cantidad: row.cantidad,
       precioUnitario: Number(row.precio_unitario),
@@ -609,6 +619,252 @@ export async function deleteSale(ventaId: number): Promise<EliminarVentaResult> 
     await conn.rollback();
     const message = err instanceof Error ? err.message : "Error eliminando la venta";
     return { success: false, error: message };
+  } finally {
+    conn.release();
+  }
+}
+
+const editarVentaItemSchema = z.object({
+  detalleId: z.number().int().positive().nullable(),
+  productoId: z.number().int().positive(),
+  cantidad: z.number().int().positive(),
+  precioUnitario: z.number().positive(),
+  valorCodigo: z.number().min(0).transform(normalizarCodigo),
+});
+
+const editarVentaPagoSchema = z.object({
+  metodoPago: z.enum(METODOS_PAGO),
+  monto: z.number().positive(),
+});
+
+const editarVentaSchema = z.object({
+  ventaId: z.number().int().positive(),
+  empleadoId: z.number().int().positive(),
+  items: z.array(editarVentaItemSchema).min(1, "La venta debe tener al menos un producto.").max(100),
+  pagos: z.array(editarVentaPagoSchema).min(1).max(METODOS_PAGO.length),
+  notasTransferencia: z.string().trim().max(255).optional(),
+}).superRefine((data, ctx) => {
+  const methods = data.pagos.map((pago) => pago.metodoPago);
+  if (new Set(methods).size !== methods.length) {
+    ctx.addIssue({ code: "custom", message: "No repitas métodos de pago.", path: ["pagos"] });
+  }
+  if (methods.includes("transferencia") && !data.notasTransferencia) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Las notas de transferencia son obligatorias.",
+      path: ["notasTransferencia"],
+    });
+  }
+  const totalVenta = data.items.reduce((total, item) => total + item.precioUnitario * item.cantidad, 0);
+  const totalPagos = data.pagos.reduce((total, pago) => total + pago.monto, 0);
+  if (Math.abs(totalVenta - totalPagos) > 0.01) {
+    ctx.addIssue({
+      code: "custom",
+      message: "La suma de los métodos de pago debe coincidir con el total de la venta.",
+      path: ["pagos"],
+    });
+  }
+});
+
+export interface EditarVentaResult {
+  success: boolean;
+  error?: string;
+}
+
+async function requireSalesEditor() {
+  const session = await auth();
+  if (session?.user?.rol !== "admin" && session?.user?.rol !== "vendedor") {
+    throw new Error("No tienes permisos para editar ventas.");
+  }
+}
+
+export async function updateSale(input: z.input<typeof editarVentaSchema>): Promise<EditarVentaResult> {
+  await requireSalesEditor();
+  const parsed = editarVentaSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.issues[0]?.message ?? "Datos inválidos." };
+  }
+
+  const data = parsed.data;
+  const pool = getPool();
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const [saleRows] = await conn.query(
+      `SELECT v.empleado_id, v.sede_id, v.tipo_movimiento,
+              DATE_FORMAT(v.fecha, '%Y-%m-%d') AS fecha,
+              DATE_FORMAT(CURDATE(), '%Y-%m-%d') AS hoy
+       FROM ventas v
+       WHERE v.id = ?
+       LIMIT 1
+       FOR UPDATE`,
+      [data.ventaId]
+    );
+    const sale = (saleRows as {
+      empleado_id: number;
+      sede_id: number;
+      tipo_movimiento: string;
+      fecha: string;
+      hoy: string;
+    }[])[0];
+    if (!sale) throw new Error("La venta no existe.");
+    if (sale.tipo_movimiento !== "venta") {
+      throw new Error("Solo se pueden editar ventas normales desde esta tabla.");
+    }
+    if (sale.fecha !== sale.hoy) {
+      throw new Error("Solo se pueden editar ventas registradas hoy.");
+    }
+
+    if (data.empleadoId !== Number(sale.empleado_id)) {
+      const [employeeRows] = await conn.query(
+        `SELECT sede_id, activo FROM empleados WHERE id = ? LIMIT 1`,
+        [data.empleadoId]
+      );
+      const employee = (employeeRows as { sede_id: number; activo: number | boolean }[])[0];
+      if (!employee) throw new Error("El vendedor seleccionado no existe.");
+      if (!employee.activo) throw new Error("No se puede asignar una venta a un vendedor inactivo.");
+      if (Number(employee.sede_id) !== Number(sale.sede_id)) {
+        throw new Error("El vendedor debe pertenecer a la misma sede de la venta.");
+      }
+    }
+
+    const [existingItemRows] = await conn.query(
+      `SELECT id, producto_id, nombre_producto
+       FROM detalle_ventas
+       WHERE venta_id = ?
+       FOR UPDATE`,
+      [data.ventaId]
+    );
+    const existingItems = new Map(
+      (existingItemRows as { id: number; producto_id: number; nombre_producto: string }[]).map(
+        (item) => [Number(item.id), item]
+      )
+    );
+    const existingDetailIds = data.items
+      .map((item) => item.detalleId)
+      .filter((id): id is number => id !== null);
+    if (new Set(existingDetailIds).size !== existingDetailIds.length) {
+      throw new Error("No repitas un producto existente en la edición.");
+    }
+    for (const item of data.items) {
+      if (item.detalleId === null) continue;
+      const originalItem = existingItems.get(item.detalleId);
+      if (!originalItem || Number(originalItem.producto_id) !== item.productoId) {
+        throw new Error("Uno de los productos editados ya no pertenece a esta venta.");
+      }
+    }
+
+    const productIds = [...new Set(data.items.map((item) => item.productoId))];
+    const [productRows] = await conn.query(
+      `SELECT id, nombre FROM productos WHERE id IN (${productIds.map(() => "?").join(",")})`,
+      productIds
+    );
+    const products = new Map(
+      (productRows as { id: number; nombre: string }[]).map((product) => [
+        Number(product.id),
+        product.nombre,
+      ])
+    );
+    if (products.size !== productIds.length) {
+      throw new Error("Uno o más productos ya no están disponibles.");
+    }
+
+    const [liquidationRows] = await conn.query(
+      `SELECT id FROM liquidaciones WHERE fecha = DATE(?) LIMIT 1 FOR UPDATE`,
+      [sale.fecha]
+    );
+    const liquidation = (liquidationRows as { id: number }[])[0];
+    let asistentesLiquidados: number[] = [];
+    if (liquidation) {
+      const [attendeeRows] = await conn.query(
+        `SELECT empleado_id
+         FROM liquidacion_empleados
+         WHERE liquidacion_id = ?
+         ORDER BY empleado_id
+         FOR UPDATE`,
+        [liquidation.id]
+      );
+      asistentesLiquidados = (attendeeRows as { empleado_id: number }[]).map(
+        (row) => Number(row.empleado_id)
+      );
+      if (asistentesLiquidados.length === 0) {
+        throw new Error("No se puede recalcular la liquidación porque no hay asistentes guardados.");
+      }
+    }
+
+    const total = data.items.reduce(
+      (sum, item) => sum + item.precioUnitario * item.cantidad,
+      0
+    );
+    const montoPorMetodo: Record<MetodoPago, number> = {
+      efectivo: data.pagos.find((pago) => pago.metodoPago === "efectivo")?.monto ?? 0,
+      tarjeta: data.pagos.find((pago) => pago.metodoPago === "tarjeta")?.monto ?? 0,
+      transferencia: data.pagos.find((pago) => pago.metodoPago === "transferencia")?.monto ?? 0,
+    };
+
+    await conn.query(
+      `UPDATE ventas
+       SET empleado_id = ?, total = ?, metodo_pago = ?, pago_efectivo = ?,
+           pago_tarjeta = ?, pago_transferencia = ?, notas_transferencia = ?
+       WHERE id = ?`,
+      [
+        data.empleadoId,
+        total,
+        data.pagos[0].metodoPago,
+        montoPorMetodo.efectivo,
+        montoPorMetodo.tarjeta,
+        montoPorMetodo.transferencia,
+        montoPorMetodo.transferencia > 0 ? data.notasTransferencia ?? null : null,
+        data.ventaId,
+      ]
+    );
+
+    await conn.query(`DELETE FROM detalle_ventas WHERE venta_id = ?`, [data.ventaId]);
+    for (const item of data.items) {
+      const nombreProducto = item.detalleId === null
+        ? products.get(item.productoId)
+        : existingItems.get(item.detalleId)?.nombre_producto;
+      if (nombreProducto === undefined) {
+        throw new Error("No se pudo determinar el nombre de uno de los productos.");
+      }
+      await conn.query(
+        `INSERT INTO detalle_ventas
+           (venta_id, producto_id, nombre_producto, cantidad, precio_unitario, es_venta_neta, valor_codigo)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          data.ventaId,
+          item.productoId,
+          nombreProducto,
+          item.cantidad,
+          item.precioUnitario,
+          item.valorCodigo === 0,
+          item.valorCodigo,
+        ]
+      );
+    }
+
+    if (liquidation) {
+      await recalculatePayrollForDateInTransaction(
+        conn,
+        sale.fecha,
+        Number(liquidation.id),
+        asistentesLiquidados
+      );
+    }
+
+    await conn.commit();
+    revalidatePath("/vendedor");
+    revalidatePath("/admin");
+    revalidatePath("/admin/ventas");
+    revalidatePath("/admin/nomina");
+    return { success: true };
+  } catch (error) {
+    await conn.rollback();
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "No se pudo actualizar la venta.",
+    };
   } finally {
     conn.release();
   }

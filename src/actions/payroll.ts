@@ -103,6 +103,116 @@ export async function closeDayPayroll(
   return result;
 }
 
+const historicalPayrollDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+});
+
+async function requirePayrollAdmin() {
+  const session = await auth();
+  if (session?.user?.rol !== "admin") {
+    throw new Error("No tienes permisos para liquidar días anteriores.");
+  }
+}
+
+async function isPastPayrollDate(fecha: string) {
+  const pool = getPool();
+  const [rows] = await pool.query(
+    `SELECT DATE(?) < CURDATE() AS es_pasada`,
+    [fecha]
+  );
+  return Boolean((rows as { es_pasada: number | boolean }[])[0]?.es_pasada);
+}
+
+export async function getPastDaySalesSummary(fecha: string): Promise<{
+  totalTiemple: number;
+  totalNetas: number;
+  yaLiquidado: boolean;
+  empleadosLiquidados: number[];
+  empleadosConVentas: number[];
+}> {
+  await requirePayrollAdmin();
+  const parsedDate = historicalPayrollDateSchema.safeParse(fecha);
+  if (!parsedDate.success) {
+    throw new Error("La fecha seleccionada no es válida.");
+  }
+  if (!(await isPastPayrollDate(fecha))) {
+    throw new Error("Solo se pueden calcular liquidaciones de fechas anteriores a hoy.");
+  }
+
+  const pool = getPool();
+  const [totales, empleadosRows, liquidacionRows] = await Promise.all([
+    pool.query(
+      `SELECT
+         COALESCE(SUM(CASE WHEN dv.es_venta_neta = FALSE THEN dv.valor_codigo * dv.cantidad ELSE 0 END), 0) AS total_tiemple,
+         COALESCE(SUM(CASE WHEN dv.es_venta_neta = TRUE THEN dv.precio_unitario * dv.cantidad ELSE 0 END), 0) AS total_netas
+       FROM detalle_ventas dv
+       INNER JOIN ventas v ON v.id = dv.venta_id
+       INNER JOIN sedes s ON s.id = v.sede_id
+       WHERE DATE(v.fecha) = ?
+         AND (dv.es_venta_neta = FALSE OR s.nombre = 'Distrimodas La Sexta')`,
+      [fecha]
+    ),
+    pool.query(
+      `SELECT DISTINCT empleado_id
+       FROM ventas
+       WHERE DATE(fecha) = ?
+         AND tipo_movimiento NOT IN ('separado_abono', 'credito_abono')`,
+      [fecha]
+    ),
+    pool.query(`SELECT id FROM liquidaciones WHERE fecha = ? LIMIT 1`, [fecha]),
+  ]);
+  const fila = (totales[0] as { total_tiemple: number; total_netas: number }[])[0];
+  const liquidacion = (liquidacionRows[0] as { id: number }[])[0];
+  const empleadosLiquidados = liquidacion
+    ? (
+        (await pool.query(
+          `SELECT empleado_id FROM liquidacion_empleados WHERE liquidacion_id = ?`,
+          [liquidacion.id]
+        ))[0] as { empleado_id: number }[]
+      ).map((row) => row.empleado_id)
+    : [];
+
+  return {
+    totalTiemple: Number(fila?.total_tiemple ?? 0),
+    totalNetas: Number(fila?.total_netas ?? 0),
+    yaLiquidado: Boolean(liquidacion),
+    empleadosLiquidados,
+    empleadosConVentas: (empleadosRows[0] as { empleado_id: number }[]).map(
+      (row) => row.empleado_id
+    ),
+  };
+}
+
+export async function closePastDayPayroll(
+  fecha: string,
+  empleadoIds: number[]
+): Promise<CerrarDiaResult> {
+  await requirePayrollAdmin();
+  const parsedDate = historicalPayrollDateSchema.safeParse(fecha);
+  const parsedEmployees = cerrarDiaSchema.safeParse({ empleadoIds });
+  if (!parsedDate.success) {
+    return { success: false, error: "La fecha de liquidación no es válida." };
+  }
+  if (!parsedEmployees.success) {
+    return {
+      success: false,
+      error: parsedEmployees.error.issues[0]?.message ?? "Datos inválidos.",
+    };
+  }
+  if (!(await isPastPayrollDate(fecha))) {
+    return { success: false, error: "Solo se pueden liquidar fechas anteriores a hoy." };
+  }
+
+  const result = await closePayrollForDate(fecha, parsedEmployees.data.empleadoIds, false, true);
+  if (result.success) {
+    revalidatePath("/admin");
+    revalidatePath("/admin/ventas");
+    revalidatePath("/admin/nomina");
+  }
+  return result;
+}
+
 export interface LiquidacionRow {
   id: number;
   fecha: string;

@@ -33,6 +33,7 @@ export default async function AdminDashboardPage() {
 
       <AdminDashboardLive
         sedes={sedes}
+        empleados={empleados}
         sedeInicialId={sedeInicial?.id ?? null}
         resumenInicial={dashboardResumen}
         yaLiquidado={resumen.yaLiquidado}

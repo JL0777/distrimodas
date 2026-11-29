@@ -32,7 +32,7 @@ export function VendorWorkspace({ empleados, sedes }: VendorWorkspaceProps) {
         <SalesTerminal empleados={empleados} onSaleRegistered={() => setRefreshSignal((s) => s + 1)} />
       </section>
       <section aria-label="Ventas registradas hoy">
-        <SalesFeed refreshSignal={refreshSignal} sedes={sedes} />
+        <SalesFeed refreshSignal={refreshSignal} sedes={sedes} empleados={empleados} />
       </section>
     </div>
   );

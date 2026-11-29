@@ -16,10 +16,12 @@ import {
   getAdminSalesCalendar,
   type AdminSalesCalendar as AdminSalesCalendarData,
 } from "@/actions/sales";
+import { CloseDayModal } from "@/components/CloseDayModal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { SalesDayDetailDialog } from "@/components/SalesDayDetailDialog";
+import type { Empleado } from "@/lib/types";
 
 const WEEKDAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
 
@@ -56,9 +58,10 @@ function formatShortDate(day: string) {
 
 interface AdminSalesCalendarProps {
   initialData: AdminSalesCalendarData;
+  empleados: Empleado[];
 }
 
-export function AdminSalesCalendar({ initialData }: AdminSalesCalendarProps) {
+export function AdminSalesCalendar({ initialData, empleados }: AdminSalesCalendarProps) {
   const [calendar, setCalendar] = useState(initialData);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -94,6 +97,18 @@ export function AdminSalesCalendar({ initialData }: AdminSalesCalendarProps) {
       setCalendar(nextCalendar);
     } catch (loadError) {
       setError(loadError instanceof Error ? loadError.message : "No se pudo cargar el calendario.");
+    } finally {
+      setCargando(false);
+    }
+  }
+
+  async function refreshCalendar() {
+    setCargando(true);
+    setError(null);
+    try {
+      setCalendar(await getAdminSalesCalendar(calendar.mes));
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : "No se pudo actualizar el calendario.");
     } finally {
       setCargando(false);
     }
@@ -216,57 +231,67 @@ export function AdminSalesCalendar({ initialData }: AdminSalesCalendarProps) {
                     const clickable = !isFuture && (hasActivity || isToday);
                     const Icon = isComplete ? CheckCircle2 : Clock3;
 
+                    const canCalculate = date < calendar.hoy && Boolean(data?.ventas) && !isComplete;
+
                     return (
-                      <button
-                        key={date}
-                        type="button"
-                        disabled={!clickable}
-                        onClick={() => clickable && setFechaSeleccionada(date)}
-                        className={`group min-h-28 rounded-2xl border p-2 text-left transition-all sm:min-h-32 sm:p-3 ${
-                          isComplete
-                            ? "border-emerald-100 bg-emerald-50/70 hover:border-emerald-300 hover:bg-emerald-50"
-                            : hasActivity || isToday
-                              ? "border-amber-100 bg-amber-50/60 hover:border-amber-300 hover:bg-amber-50"
-                              : "border-slate-100 bg-white"
-                        } ${isToday ? "ring-2 ring-rose-300 ring-offset-1" : ""} ${
-                          clickable ? "cursor-pointer hover:-translate-y-0.5 hover:shadow-md" : "cursor-default"
-                        } ${isFuture ? "opacity-45" : ""}`}
-                      >
-                        <div className="flex items-start justify-between gap-1">
-                          <span className={`flex size-7 items-center justify-center rounded-full text-sm font-semibold ${
-                            isToday ? "bg-rose-600 text-white" : "text-slate-700"
-                          }`}>
-                            {dayNumber}
-                          </span>
-                          {isComplete ? (
-                            <Icon className="size-4 shrink-0 text-emerald-600" />
-                          ) : (hasActivity || isToday) ? (
-                            <Icon className="size-4 shrink-0 text-amber-600" />
-                          ) : null}
-                        </div>
-                        <div className="mt-3 space-y-1">
-                          {data?.ventas ? (
-                            <>
-                              <p className="text-xs font-semibold text-slate-700">{data.ventas} ventas</p>
-                              <p className="truncate text-xs text-slate-500">{formatCOP(data.totalVentas)}</p>
-                            </>
-                          ) : isToday ? (
-                            <p className="text-xs text-slate-500">Hoy</p>
-                          ) : (
-                            <p className="text-xs text-slate-300">{clickable ? "Sin ventas" : ""}</p>
+                      <div key={date} className="flex min-h-28 flex-col gap-1 sm:min-h-32">
+                        <button
+                          type="button"
+                          disabled={!clickable}
+                          onClick={() => clickable && setFechaSeleccionada(date)}
+                          className={`group flex min-h-28 flex-1 flex-col rounded-2xl border p-2 text-left transition-all sm:min-h-32 sm:p-3 ${
+                            isComplete
+                              ? "border-emerald-100 bg-emerald-50/70 hover:border-emerald-300 hover:bg-emerald-50"
+                              : hasActivity || isToday
+                                ? "border-amber-100 bg-amber-50/60 hover:border-amber-300 hover:bg-amber-50"
+                                : "border-slate-100 bg-white"
+                          } ${isToday ? "ring-2 ring-rose-300 ring-offset-1" : ""} ${
+                            clickable ? "cursor-pointer hover:-translate-y-0.5 hover:shadow-md" : "cursor-default"
+                          } ${isFuture ? "opacity-45" : ""}`}
+                        >
+                          <div className="flex items-start justify-between gap-1">
+                            <span className={`flex size-7 items-center justify-center rounded-full text-sm font-semibold ${
+                              isToday ? "bg-rose-600 text-white" : "text-slate-700"
+                            }`}>
+                              {dayNumber}
+                            </span>
+                            {isComplete ? (
+                              <Icon className="size-4 shrink-0 text-emerald-600" />
+                            ) : (hasActivity || isToday) ? (
+                              <Icon className="size-4 shrink-0 text-amber-600" />
+                            ) : null}
+                          </div>
+                          <div className="mt-3 space-y-1">
+                            {data?.ventas ? (
+                              <>
+                                <p className="text-xs font-semibold text-slate-700">{data.ventas} ventas</p>
+                                <p className="truncate text-xs text-slate-500">{formatCOP(data.totalVentas)}</p>
+                              </>
+                            ) : isToday ? (
+                              <p className="text-xs text-slate-500">Hoy</p>
+                            ) : (
+                              <p className="text-xs text-slate-300">{clickable ? "Sin ventas" : ""}</p>
+                            )}
+                            {isComplete && (
+                              <p className="truncate text-[11px] font-medium text-emerald-700">
+                                Nómina {formatCOP(data.totalNomina)}
+                              </p>
+                            )}
+                          </div>
+                          {clickable && (
+                            <span className="sr-only">
+                              Ver registros del {formatShortDate(date)}
+                            </span>
                           )}
-                          {isComplete && (
-                            <p className="truncate text-[11px] font-medium text-emerald-700">
-                              Nómina {formatCOP(data.totalNomina)}
-                            </p>
-                          )}
-                        </div>
-                        {clickable && (
-                          <span className="sr-only">
-                            Ver registros del {formatShortDate(date)}
-                          </span>
+                        </button>
+                        {canCalculate && (
+                          <CloseDayModal
+                            empleados={empleados}
+                            fecha={date}
+                            onSuccess={() => void refreshCalendar()}
+                          />
                         )}
-                      </button>
+                      </div>
                     );
                   })}
                 </div>
